@@ -1,0 +1,23 @@
+.env
+mcall_trades.db
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.DS_Store
+
+# Streamlit local files
+.streamlit/
+
+# Virtual environments
+venv/
+.env/
+
+# Never push these to GitHub
+.env
+*.db
+__pycache__/
+*.pyc
+.DS_Store
+*.pkl
+mcall_trades.db

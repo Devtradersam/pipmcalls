@@ -1,0 +1,10 @@
+streamlit
+pandas
+numpy
+websockets
+python-dotenv
+plotly
+requests
+python-docx
+streamlit-autorefresh
+ta
