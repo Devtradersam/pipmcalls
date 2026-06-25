@@ -122,7 +122,8 @@ def show_admin_panel():
     from database import (
         get_all_users, toggle_user_status,
         delete_user, get_login_stats,
-        generate_access_code, create_user
+        generate_access_code, create_user,
+        clear_login_attempts
     )
     import pandas as pd
 
@@ -136,6 +137,14 @@ def show_admin_panel():
     col2.metric("Total Logins", stats["total_logins"])
     col3.metric("Failed Attempts", stats["failed_logins"])
     col4.metric("Today's Logins", stats["today_logins"])
+
+    # Clear lockouts button
+    if stats["failed_logins"] > 0:
+        st.warning(f"⚠️ {stats['failed_logins']} failed login attempts recorded")
+        if st.button("🔓 Clear All Lockouts", use_container_width=True):
+            clear_login_attempts()
+            st.success("✅ All lockouts cleared — users can login again!")
+            st.rerun()
 
     st.markdown("---")
 

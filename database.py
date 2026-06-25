@@ -797,3 +797,13 @@ def get_login_stats():
         "failed_logins": failed_logins,
         "today_logins": today_logins
     }
+
+
+def clear_login_attempts():
+    """Clear all failed login attempts — removes lockouts"""
+    init_auth_tables()
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute('DELETE FROM login_attempts')
+    conn.commit()
+    conn.close()
