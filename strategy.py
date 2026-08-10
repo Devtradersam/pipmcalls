@@ -1,21 +1,24 @@
 import websockets
 import asyncio
 import json
+import re
+import time
 import pandas as pd
 from dotenv import load_dotenv
 import os
 
 load_dotenv()
 TOKEN = os.getenv("DERIV_API_TOKEN")
+DERIV_APP_ID = os.getenv("DERIV_APP_ID")
 
 # Map of pair names to Deriv symbols
 SYMBOLS = {
     # Crash indices
-    "Crash 1000": "CRASH1000",
-    "Crash 500": "CRASH500",
+    "Crash 1000": os.getenv("DERIV_CRASH_1000_SYMBOL", "CRASH1000"),
+    "Crash 500": os.getenv("DERIV_CRASH_500_SYMBOL", "CRASH500"),
     # Boom indices
-    "Boom 1000": "BOOM1000",
-    "Boom 500": "BOOM500",
+    "Boom 1000": os.getenv("DERIV_BOOM_1000_SYMBOL", "BOOM1000"),
+    "Boom 500": os.getenv("DERIV_BOOM_500_SYMBOL", "BOOM500"),
     # Volatility indices
     "Volatility 75": "R_75",
     "Volatility 25": "R_25",
@@ -33,6 +36,71 @@ SYMBOLS = {
     "BTC/USD": "cryBTCUSD",
 }
 
+# Deriv occasionally renames/retires the underlying codes behind synthetic
+# indices like Crash 1000 (this is what causes "Symbol X is invalid" errors
+# even though the pair still exists in the app). Instead of trusting the
+# static SYMBOLS map forever, we look the current code up from Deriv's own
+# active_symbols list and cache it for a while. If the live lookup fails for
+# any reason we fall back to the static map so nothing breaks harder.
+_SYMBOL_CACHE: dict[str, tuple[str, float]] = {}
+_SYMBOL_CACHE_TTL = 6 * 3600  # 6 hours
+
+
+def _clean(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (value or "").lower())
+
+
+async def _fetch_active_symbols() -> list[dict]:
+    if not DERIV_APP_ID:
+        return []
+    url = f"wss://ws.derivws.com/websockets/v3?app_id={DERIV_APP_ID}"
+    async with websockets.connect(url, open_timeout=10) as ws:
+        await ws.send(json.dumps({"active_symbols": "brief", "req_id": 1}))
+        for _ in range(5):  # a stray non-matching message shouldn't hang the request
+            data = json.loads(await ws.recv())
+            if data.get("error"):
+                return []
+            if "active_symbols" in data:
+                return data["active_symbols"] or []
+        return []
+
+
+async def resolve_symbol_async(pair: str) -> str | None:
+    fallback = SYMBOLS.get(pair)
+    cached = _SYMBOL_CACHE.get(pair)
+    now = time.time()
+    if cached and now - cached[1] < _SYMBOL_CACHE_TTL:
+        return cached[0]
+
+    try:
+        active = await _fetch_active_symbols()
+    except Exception:
+        active = []
+
+    if not active:
+        return fallback
+
+    wanted_code = fallback
+    wanted_name = _clean(pair)
+    match = (
+        next((i for i in active if (i.get("symbol") or i.get("underlying_symbol")) == wanted_code), None)
+        or next((i for i in active if _clean(i.get("display_name") or i.get("underlying_symbol_name")) == wanted_name), None)
+        or next((i for i in active if wanted_name and wanted_name in _clean(i.get("display_name") or i.get("underlying_symbol_name"))), None)
+    )
+    resolved = (match.get("symbol") or match.get("underlying_symbol")) if match else fallback
+    if resolved:
+        _SYMBOL_CACHE[pair] = (resolved, now)
+    return resolved
+
+
+def resolve_symbol(pair: str) -> str | None:
+    """Sync wrapper for use from threadpool / non-async call sites."""
+    try:
+        return asyncio.run(resolve_symbol_async(pair))
+    except Exception:
+        return SYMBOLS.get(pair)
+
+
 # Map timeframes to seconds
 TIMEFRAMES = {
     "1 minute": 60,
@@ -43,7 +111,9 @@ TIMEFRAMES = {
 }
 
 async def get_candles(symbol, timeframe_seconds, count=200):
-    url = "wss://ws.binaryws.com/websockets/v3?app_id=1089"
+    if not DERIV_APP_ID:
+        raise RuntimeError("DERIV_APP_ID is not configured")
+    url = f"wss://ws.derivws.com/websockets/v3?app_id={DERIV_APP_ID}"
     async with websockets.connect(url) as ws:
         await ws.send(json.dumps({"authorize": TOKEN}))
         await ws.recv()
@@ -59,6 +129,9 @@ async def get_candles(symbol, timeframe_seconds, count=200):
 
         response = await ws.recv()
         data = json.loads(response)
+
+        if data.get("error"):
+            raise RuntimeError(data["error"].get("message", "Deriv candle request failed"))
 
         candles = data.get("candles", [])
         if not candles:
@@ -364,14 +437,16 @@ def get_current_price(symbol):
     import requests
     try:
         response = requests.get(
-            f"https://ws.binaryws.com/websockets/v3",
+            f"https://ws.derivws.com/websockets/v3",
             timeout=10
         )
     except:
         pass
 
     async def _fetch():
-        url = "wss://ws.binaryws.com/websockets/v3?app_id=1089"
+        if not DERIV_APP_ID:
+            return None
+        url = f"wss://ws.derivws.com/websockets/v3?app_id={DERIV_APP_ID}"
         try:
             async with websockets.connect(url, open_timeout=10) as ws:
                 await ws.send(json.dumps({"authorize": TOKEN}))

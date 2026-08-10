@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Pipmcalls Trading AI</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link
+        href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="/static/styles.css">
+    <script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+
+<body>
+    <div id="loading" class="loading-screen">
+        <div class="loader-orbit"><span></span><span></span><span></span></div>
+        <div class="brand-mark">P</div>
+        <p class="eyebrow">PIPMCALLS</p>
+        <h1>Trading intelligence,<br><em>reimagined.</em></h1>
+        <div class="loading-line"><span></span></div>
+        <small>Powered by Ai-Syntech</small>
+    </div>
+
+    <main id="auth" class="auth-shell hidden">
+        <section class="auth-story">
+            <div class="brand"><span class="brand-mark mini">P</span><span>Pipmcalls</span></div>
+            <div class="story-copy">
+                <p class="eyebrow">AI MARKET INTELLIGENCE</p>
+                <h1>Read the market<br><em>before it moves.</em></h1>
+                <p>High-conviction signals, structure-led analysis and a calmer way to trade Deriv markets.</p>
+            </div>
+            <div class="trust-row"><span>◈</span> Secure access <span>◈</span> Live Deriv data <span>◈</span> AI-Syntech
+                engine</div>
+        </section>
+        <section class="auth-card-wrap">
+            <div class="auth-card">
+                <div class="card-top">
+                    <div class="pulse-dot"></div><span>Terminal access</span>
+                </div>
+                <h2>Welcome back</h2>
+                <p class="muted">Enter your access code to open your intelligence dashboard.</p>
+                <form id="login-form"><label>Access code<input id="access-code" type="password"
+                            placeholder="XXXX-XXXX-XXXX" autocomplete="off" required></label><button class="primary"
+                        type="submit">Open terminal <span>↗</span></button></form>
+                <div id="login-error" class="error"></div>
+                <div class="divider"><span>or</span></div>
+                <button id="admin-toggle" class="ghost" type="button">Administrator access</button>
+                <form id="admin-form" class="hidden admin-form"><label>Admin password<input id="admin-password"
+                            type="password"></label><button class="primary" type="submit">Enter as admin</button></form>
+                <p class="legal">Protected workspace. Trading involves risk.<br>Use signals as decision support, not
+                    financial advice.</p>
+            </div>
+        </section>
+    </main>
+
+    <main id="dashboard" class="dashboard hidden">
+        <aside class="sidebar">
+            <div class="brand"><span class="brand-mark mini">P</span><span>Pipmcalls</span></div>
+            <div class="side-status"><span class="live-dot"></span> Intelligence online</div>
+            <nav><button class="nav-item active" data-view="signal"><span>⌁</span> Signal engine</button><button
+                    class="nav-item" data-view="history"><span>◷</span> Trade history</button><button class="nav-item"
+                    data-view="learning"><span>✦</span> AI learning</button><button class="nav-item" data-view="admin"
+                    id="admin-nav"><span>⚙</span> Admin</button></nav>
+            <div class="side-bottom">
+                <div class="powered">POWERED BY<br><strong>AI-SYNTECH</strong></div><button id="logout"
+                    class="logout">Sign out ↗</button>
+            </div>
+        </aside>
+        <section class="workspace">
+            <header class="topbar">
+                <div>
+                    <p class="eyebrow">PIPMCALLS / <span id="view-title">SIGNAL ENGINE</span></p>
+                    <h1 id="greeting">Good evening.</h1>
+                </div>
+                <div class="user-chip"><span class="avatar">P</span><span id="user-name">Trader</span><span
+                        class="live-dot"></span></div>
+            </header>
+            <div id="view-signal" class="view">
+                <div class="hero-row">
+                    <div>
+                        <p class="eyebrow accent">AI-POWERED MARKET SCAN</p>
+                        <h2>Find your next<br><em>high-conviction move.</em></h2>
+                    </div>
+                    <div class="market-badge"><span class="live-dot"></span> Deriv markets live</div>
+                </div>
+                <div class="control-card">
+                    <div class="control-grid"><label>Market<select id="pair"></select></label><label>Timeframe<select
+                                id="timeframe"></select></label><label>Strategy<select
+                                id="strategy"></select></label><button id="analyze" class="primary scan-btn">Run
+                            analysis <span>↗</span></button></div>
+                </div>
+                <div id="analysis-empty" class="empty-state">
+                    <div class="empty-icon">✦</div>
+                    <h3>Your edge starts here.</h3>
+                    <p>Choose a market and strategy, then run an AI scan to reveal structure, entry levels and risk.</p>
+                </div>
+                <div id="analysis-result" class="hidden"></div>
+            </div>
+            <div id="view-history" class="view hidden">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow accent">EXECUTION LOG</p>
+                        <h2>Trade history</h2>
+                    </div><button id="refresh-history" class="ghost">Refresh ↻</button>
+                </div>
+                <div id="history-table" class="table-wrap"></div>
+            </div>
+            <div id="view-learning" class="view hidden">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow accent">FEEDBACK LOOP</p>
+                        <h2>AI learning</h2>
+                    </div>
+                </div>
+                <div id="report-cards" class="stats-grid"></div>
+                <div class="learning-panel">
+                    <div class="empty-icon">✦</div>
+                    <h3>Every outcome makes the engine sharper.</h3>
+                    <p>Mark completed trades in your history to build a clearer picture of what works for your markets
+                        and style.</p>
+                </div>
+            </div>
+            <div id="view-admin" class="view hidden">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow accent">CONTROL ROOM</p>
+                        <h2>Administrator</h2>
+                    </div>
+                </div>
+                <div id="admin-content"></div>
+            </div>
+        </section>
+    </main>
+    <div id="toast" class="toast"></div>
+    <script src="/static/app.js?v=live-feed-fix-4"></script>
+</body>
+
+</html>

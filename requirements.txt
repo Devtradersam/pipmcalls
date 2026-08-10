@@ -1,10 +1,11 @@
-streamlit
+fastapi
+uvicorn[standard]
+pydantic
+python-multipart
 pandas
 numpy
 websockets
 python-dotenv
-plotly
 requests
-python-docx
-streamlit-autorefresh
+plotly
 ta

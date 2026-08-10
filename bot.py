@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 TOKEN = os.getenv("DERIV_API_TOKEN")
+APP_ID = os.getenv("DERIV_APP_ID")
 
 SYMBOL_MAP = {
     "Crash 1000": "CRASH1000",
@@ -46,7 +47,9 @@ async def place_single_trade(symbol_name, trade_type, stake):
     """Place one trade and wait for result."""
     symbol = SYMBOL_MAP.get(symbol_name, "CRASH1000")
     contract_type = "CALL" if trade_type == "BUY" else "PUT"
-    url = "wss://ws.binaryws.com/websockets/v3?app_id=1089"
+    if not APP_ID:
+        return {"success": False, "error": "DERIV_APP_ID is not configured.", "balance": 0, "profit": 0}
+    url = f"wss://ws.binaryws.com/websockets/v3?app_id={APP_ID}"
 
     try:
         async with websockets.connect(url, open_timeout=15) as ws:
@@ -136,5 +139,5 @@ async def place_single_trade(symbol_name, trade_type, stake):
 
 
 def run_single_trade(symbol_name, trade_type, stake):
-    """Synchronous wrapper for Streamlit."""
+    """Synchronous wrapper for API callers."""
     return asyncio.run(place_single_trade(symbol_name, trade_type, stake))
