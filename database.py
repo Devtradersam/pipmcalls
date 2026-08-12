@@ -568,6 +568,7 @@ def init_auth_tables():
             timestamp TEXT,
             username TEXT UNIQUE,
             access_code_hash TEXT,
+            access_code TEXT DEFAULT NULL,
             is_active INTEGER DEFAULT 1,
             is_admin INTEGER DEFAULT 0,
             expiry_date TEXT DEFAULT NULL,
@@ -576,6 +577,11 @@ def init_auth_tables():
             notes TEXT DEFAULT ''
         )
     ''')
+    # Older databases did not retain the original code. Add the display field
+    # without affecting any existing user records.
+    columns = {row[1] for row in c.execute('PRAGMA table_info(users)')}
+    if 'access_code' not in columns:
+        c.execute('ALTER TABLE users ADD COLUMN access_code TEXT DEFAULT NULL')
 
     # Login attempts table — for rate limiting
     c.execute('''
@@ -686,13 +692,14 @@ def create_user(username, access_code, is_admin=False,
     try:
         c.execute('''
             INSERT INTO users
-            (timestamp, username, access_code_hash, is_active,
+            (timestamp, username, access_code_hash, access_code, is_active,
              is_admin, expiry_date, notes)
-            VALUES (?, ?, ?, 1, ?, ?, ?)
+            VALUES (?, ?, ?, ?, 1, ?, ?, ?)
         ''', (
             datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             username,
             hash_code(access_code),
+            access_code,
             1 if is_admin else 0,
             expiry_date,
             notes
@@ -793,7 +800,7 @@ def get_all_users():
     c = conn.cursor()
     c.execute('''
         SELECT id, timestamp, username, is_active, is_admin,
-               expiry_date, last_login, login_count, notes
+               expiry_date, last_login, login_count, notes, access_code
         FROM users
         ORDER BY timestamp DESC
     ''')
