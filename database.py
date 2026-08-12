@@ -1,8 +1,90 @@
+import os
+import re
 import sqlite3
 import json
 from datetime import datetime
 
+try:
+    import psycopg2
+    from psycopg2.extras import RealDictCursor
+except ImportError:
+    psycopg2 = None
+    RealDictCursor = None
+
 DB_FILE = "mcall_trades.db"
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+USING_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+_sqlite_connect = sqlite3.connect
+
+
+def _postgres_sql(query):
+    """Translate the small SQLite syntax difference used by this app."""
+    query = re.sub(r"INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT", "SERIAL PRIMARY KEY", query, flags=re.I)
+    query = query.replace("INSERT OR REPLACE INTO custom_strategies", "INSERT INTO custom_strategies")
+    if "INSERT INTO custom_strategies" in query and "ON CONFLICT" not in query:
+        query = query.rstrip().rstrip(";") + " ON CONFLICT (name) DO UPDATE SET timestamp = EXCLUDED.timestamp, description = EXCLUDED.description, code = EXCLUDED.code, parameters = EXCLUDED.parameters, source = EXCLUDED.source, is_active = EXCLUDED.is_active"
+    return query.replace("?", "%s")
+
+
+class PostgresCursor:
+    def __init__(self, connection):
+        self.connection = connection
+        self.cursor = None
+        self.lastrowid = None
+
+    def execute(self, query, params=None):
+        cursor_factory = RealDictCursor if self.connection.row_factory is sqlite3.Row else None
+        self.cursor = self.connection.raw.cursor(cursor_factory=cursor_factory)
+        self.cursor.execute(_postgres_sql(query), params or ())
+        self.lastrowid = None
+        if query.lstrip().upper().startswith("INSERT"):
+            try:
+                sequence_cursor = self.connection.raw.cursor()
+                sequence_cursor.execute("SELECT LASTVAL()")
+                self.lastrowid = sequence_cursor.fetchone()[0]
+                sequence_cursor.close()
+            except Exception:
+                pass
+        return self
+
+    def fetchone(self):
+        return self.cursor.fetchone()
+
+    def fetchall(self):
+        return self.cursor.fetchall()
+
+    @property
+    def rowcount(self):
+        return self.cursor.rowcount
+
+
+class PostgresConnection:
+    def __init__(self, *args, **kwargs):
+        if psycopg2 is None:
+            raise RuntimeError("DATABASE_URL is set, but psycopg2-binary is not installed.")
+        self.raw = psycopg2.connect(DATABASE_URL)
+        self.row_factory = None
+
+    def cursor(self):
+        return PostgresCursor(self)
+
+    def execute(self, query, params=None):
+        return self.cursor().execute(query, params)
+
+    def commit(self):
+        self.raw.commit()
+
+    def close(self):
+        self.raw.close()
+
+
+def db_connect(*args, **kwargs):
+    return PostgresConnection() if USING_POSTGRES else _sqlite_connect(*args, **kwargs)
+
+
+# The existing data helpers all call sqlite3.connect. Redirect those calls to
+# PostgreSQL automatically when DATABASE_URL is configured by the host.
+sqlite3.connect = db_connect
 
 def init_db():
     """Create the database and tables if they don't exist"""
@@ -579,9 +661,12 @@ def init_auth_tables():
     ''')
     # Older databases did not retain the original code. Add the display field
     # without affecting any existing user records.
-    columns = {row[1] for row in c.execute('PRAGMA table_info(users)')}
-    if 'access_code' not in columns:
-        c.execute('ALTER TABLE users ADD COLUMN access_code TEXT DEFAULT NULL')
+    if USING_POSTGRES:
+        c.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS access_code TEXT DEFAULT NULL')
+    else:
+        columns = {row[1] for row in c.execute('PRAGMA table_info(users)')}
+        if 'access_code' not in columns:
+            c.execute('ALTER TABLE users ADD COLUMN access_code TEXT DEFAULT NULL')
 
     # Login attempts table — for rate limiting
     c.execute('''
