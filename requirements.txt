@@ -7,5 +7,6 @@ numpy
 websockets
 python-dotenv
 requests
+passlib[bcrypt]
 plotly
 ta

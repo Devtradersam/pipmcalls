@@ -45,10 +45,10 @@
                             placeholder="XXXX-XXXX-XXXX" autocomplete="off" required></label><button class="primary"
                         type="submit">Open terminal <span>↗</span></button></form>
                 <div id="login-error" class="error"></div>
-                <div class="divider"><span>or</span></div>
-                <button id="admin-toggle" class="ghost" type="button">Administrator access</button>
-                <form id="admin-form" class="hidden admin-form"><label>Admin password<input id="admin-password"
-                            type="password"></label><button class="primary" type="submit">Enter as admin</button></form>
+                <div class="divider"><span>new here?</span></div>
+                <button id="buy-access" class="ghost" type="button">New Buy Access Code</button>
+                <form id="buy-form" class="hidden admin-form"><label>Full name<input id="buy-name" required maxlength="80"></label><label>Email address<input id="buy-email" type="email" required maxlength="254"></label><label>Plan<select id="buy-plan"><option value="starter">Starter — $5/month</option><option value="pro">Pro — $12/month</option><option value="elite">Elite — $20/month</option></select></label><button class="primary" type="submit">Continue to secure payment</button></form>
+                <form id="admin-form" class="hidden admin-form"><label>Administrator password<input id="admin-password" type="password" autocomplete="current-password"></label><button class="primary" type="submit">Open administrator dashboard</button></form>
                 <p class="legal">Protected workspace. Trading involves risk.<br>Use signals as decision support, not
                     financial advice.</p>
             </div>
@@ -61,7 +61,7 @@
             <div class="side-status"><span class="live-dot"></span> Intelligence online</div>
             <nav><button class="nav-item active" data-view="signal"><span>⌁</span> Signal engine</button><button
                     class="nav-item" data-view="history"><span>◷</span> Trade history</button><button class="nav-item"
-                    data-view="learning"><span>✦</span> AI learning</button><button class="nav-item" data-view="admin"
+                    data-view="learning"><span>✦</span> AI learning</button><button class="nav-item" data-view="marketplace"><span>◇</span> Marketplace</button><button class="nav-item" data-view="trader"><span>◫</span> Sell strategy</button><button class="nav-item" data-view="admin"
                     id="admin-nav"><span>⚙</span> Admin</button></nav>
             <div class="side-bottom">
                 <div class="powered">POWERED BY<br><strong>AI-SYNTECH</strong></div><button id="logout"
@@ -122,6 +122,8 @@
                         and style.</p>
                 </div>
             </div>
+            <div id="view-marketplace" class="view hidden"><div class="section-heading"><div><p class="eyebrow accent">PROFESSIONAL STRATEGIES</p><h2>Marketplace</h2><p class="muted">The marketplace where professional traders publish strategies and AI explains the market through their eyes.</p></div></div><div id="marketplace-content" class="marketplace-grid"></div></div>
+            <div id="view-trader" class="view hidden"><div class="section-heading"><div><p class="eyebrow accent">TRADER STUDIO</p><h2>Sell your strategy</h2></div></div><div id="trader-stats" class="stats-grid"></div><div class="control-card"><h3>Submit a strategy for approval</h3><p class="muted">Strategies need an independently verified win rate of at least 80% before they can be approved.</p><form id="strategy-form" class="strategy-form"><label>Strategy name<input name="name" required maxlength="100"></label><label>Rules<textarea name="rules" required minlength="20"></textarea></label><label>Entry rules<textarea name="entry_rules" required minlength="10"></textarea></label><label>Exit rules<textarea name="exit_rules" required minlength="10"></textarea></label><label>Risk rules<textarea name="risk_rules" required minlength="10"></textarea></label><label>Examples<textarea name="examples"></textarea></label><label>Monthly price<select name="price_usd"><option value="5">$5/month</option><option value="10">$10/month</option><option value="20">$20/month</option></select></label><label>Verified win rate (%)<input name="verified_win_rate" type="number" min="80" max="100" required></label><button class="primary">Submit for approval</button></form></div></div>
             <div id="view-admin" class="view hidden">
                 <div class="section-heading">
                     <div>

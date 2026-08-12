@@ -4,6 +4,7 @@ import os
 import secrets
 import asyncio
 import json
+import requests
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,8 @@ import websockets
 from auth import ADMIN_PASSWORD
 from database import (create_user, delete_user, generate_access_code, get_all_trades,
     get_all_users, get_login_stats, get_report_data, init_auth_tables, save_analysis,
-    toggle_user_status, update_outcome, validate_login)
+    toggle_user_status, update_outcome, validate_login, audit, create_marketplace_strategy,
+    list_marketplace_strategies, set_strategy_status, trader_dashboard, create_payment, get_payment, complete_payment)
 from strategy import (SYMBOLS, TIMEFRAMES, advanced_smc_signal, apa_fx_signal,
     apa_synthetic_signal, calculate_levels, detect_bos, detect_confluence,
     crt_signal, detect_crash_spike, get_current_price, olex_mnsr_signal, rsi_bb_signal, run_get_candles,
@@ -42,6 +44,19 @@ class UserRequest(BaseModel):
     username: str = Field(min_length=1, max_length=80)
     expiry_date: str | None = None
     notes: str = Field(default="", max_length=300)
+class MarketplaceStrategyRequest(BaseModel):
+    name: str = Field(min_length=3, max_length=100)
+    rules: str = Field(min_length=20, max_length=5000)
+    entry_rules: str = Field(min_length=10, max_length=3000)
+    exit_rules: str = Field(min_length=10, max_length=3000)
+    risk_rules: str = Field(min_length=10, max_length=3000)
+    examples: str = Field(default="", max_length=5000)
+    price_usd: int = Field(ge=5, le=20)
+    verified_win_rate: float = Field(ge=0, le=100)
+class BuyAccessRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    email: str = Field(min_length=5, max_length=254)
+    plan: str
 
 @app.on_event("startup")
 async def startup() -> None:
@@ -50,6 +65,54 @@ async def startup() -> None:
 @app.get("/", response_class=FileResponse)
 async def landing_page() -> FileResponse:
     return FileResponse(BASE_DIR / "static" / "index.html")
+@app.get('/admin', response_class=FileResponse)
+async def admin_page() -> FileResponse:
+    return FileResponse(BASE_DIR / 'static' / 'index.html')
+
+PLANS = {'starter': 5, 'pro': 12, 'elite': 20}
+
+def flutterwave_headers() -> dict[str, str]:
+    secret = os.getenv('FLUTTERWAVE_SECRET_KEY')
+    if not secret:
+        raise HTTPException(503, 'Payments are not configured. Add FLUTTERWAVE_SECRET_KEY to .env.')
+    return {'Authorization': f'Bearer {secret}', 'Content-Type': 'application/json'}
+
+def send_access_email(recipient: str, name: str, code: str, plan: str) -> None:
+    api_key = os.getenv('RESEND_API_KEY')
+    sender = os.getenv('EMAIL_FROM')
+    if not api_key or not sender:
+        raise RuntimeError('Email is not configured. Add RESEND_API_KEY and EMAIL_FROM to .env.')
+    response = requests.post('https://api.resend.com/emails', headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
+        json={'from': sender, 'to': [recipient], 'subject': 'Your Pipmcalls access code',
+              'html': f'<h2>Welcome to Pipmcalls, {name}</h2><p>Your {plan.title()} access code is:</p><h1>{code}</h1><p>Keep this code private.</p>'}, timeout=15)
+    response.raise_for_status()
+
+def verify_and_provision_payment(transaction_id: int) -> dict[str, Any]:
+    response = requests.get(f'https://api.flutterwave.com/v3/transactions/{transaction_id}/verify', headers=flutterwave_headers(), timeout=20)
+    response.raise_for_status()
+    transaction = response.json().get('data', {})
+    if transaction.get('status') != 'successful':
+        raise HTTPException(400, 'Payment has not been completed.')
+    reference = transaction.get('tx_ref')
+    payment = get_payment(reference)
+    if not payment:
+        raise HTTPException(400, 'Unknown payment reference.')
+    if payment['status'] == 'successful':
+        return {'already_processed': True}
+    if transaction.get('currency') != 'USD' or float(transaction.get('amount', 0)) < payment['amount_usd']:
+        raise HTTPException(400, 'Payment amount could not be verified.')
+    customer = transaction.get('customer') or {}
+    email = customer.get('email', '')
+    if not email or payment['email_hash'] != __import__('database').hash_code(email.strip().lower()):
+        raise HTTPException(400, 'Payment customer could not be verified.')
+    code = generate_access_code()
+    success, outcome = create_user(payment['user_name'], code, expiry_date=None, notes=f"{payment['plan']} subscription")
+    if not success:
+        raise HTTPException(400, 'Could not create account. Please contact support with your payment reference.')
+    complete_payment(reference, transaction_id)
+    audit(outcome, 'payment_completed', reference)
+    send_access_email(email, payment['user_name'], code, payment['plan'])
+    return {'already_processed': False}
 
 def current_user(request: Request) -> dict[str, Any]:
     user = sessions.get(request.cookies.get(SESSION_COOKIE, ""))
@@ -190,6 +253,37 @@ async def login(data: LoginRequest, response: Response, request: Request) -> dic
 @app.post("/api/auth/logout")
 async def logout(request: Request, response: Response) -> dict[str, bool]:
     sessions.pop(request.cookies.get(SESSION_COOKIE, ""), None); response.delete_cookie(SESSION_COOKIE); return {"ok": True}
+@app.post('/api/payments/access-code')
+async def start_access_purchase(data: BuyAccessRequest, request: Request) -> dict[str, str]:
+    plan = data.plan.lower()
+    if plan not in PLANS:
+        raise HTTPException(400, 'Choose Starter, Pro, or Elite.')
+    reference = f'pipmcalls-{secrets.token_urlsafe(18)}'
+    await run_in_threadpool(create_payment, reference, data.name.strip(), data.email.strip(), plan, PLANS[plan])
+    payload = {'tx_ref': reference, 'amount': PLANS[plan], 'currency': os.getenv('FLUTTERWAVE_CURRENCY', 'USD'),
+               'redirect_url': str(request.base_url).rstrip('/') + '/?payment=processing',
+               'customer': {'email': data.email.strip(), 'name': data.name.strip()},
+               'customizations': {'title': 'Pipmcalls access', 'description': f'{plan.title()} monthly plan'}}
+    response = await run_in_threadpool(requests.post, 'https://api.flutterwave.com/v3/payments', headers=flutterwave_headers(), json=payload, timeout=20)
+    try:
+        checkout_url = response.json()['data']['link']
+    except (KeyError, ValueError, TypeError):
+        raise HTTPException(502, 'Flutterwave could not start checkout. Please try again.')
+    if not response.ok:
+        raise HTTPException(502, 'Flutterwave could not start checkout. Please try again.')
+    audit(None, 'payment_started', reference)
+    return {'checkout_url': checkout_url}
+@app.post('/api/payments/flutterwave/webhook')
+async def flutterwave_webhook(request: Request) -> dict[str, bool]:
+    signature = request.headers.get('verif-hash', '')
+    webhook_hash = os.getenv('FLUTTERWAVE_WEBHOOK_HASH', '')
+    if not webhook_hash or not secrets.compare_digest(signature, webhook_hash):
+        raise HTTPException(401, 'Invalid webhook signature')
+    body = await request.json()
+    data = body.get('data') or {}
+    if body.get('event') == 'charge.completed' and data.get('status') == 'successful':
+        await run_in_threadpool(verify_and_provision_payment, int(data['id']))
+    return {'ok': True}
 @app.get("/api/me")
 async def me(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]: return {"user": user}
 @app.get("/api/config")
@@ -200,7 +294,9 @@ async def config(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]
         "report": get_report_data(), "user": user}
 @app.post("/api/analyze")
 async def analyze(data: AnalyzeRequest, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return await run_in_threadpool(run_analysis, data)
+    result = await run_in_threadpool(run_analysis, data)
+    await run_in_threadpool(audit, user.get('id'), 'analysis_requested', f'{data.pair}|{data.strategy}')
+    return result
 @app.get("/api/market/price")
 async def market_price(pair: str, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     if pair not in SYMBOLS: raise HTTPException(400, "Unknown pair")
@@ -273,6 +369,28 @@ async def new_user(data: UserRequest, user: dict[str, Any] = Depends(admin_user)
 async def set_user(user_id: int, active: bool, user: dict[str, Any] = Depends(admin_user)) -> dict[str, bool]: toggle_user_status(user_id, active); return {"ok": True}
 @app.delete("/api/admin/users/{user_id}")
 async def remove_user(user_id: int, user: dict[str, Any] = Depends(admin_user)) -> dict[str, bool]: delete_user(user_id); return {"ok": True}
+@app.get('/api/marketplace/strategies')
+async def marketplace(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+    return await run_in_threadpool(list_marketplace_strategies)
+@app.get('/api/trader/dashboard')
+async def trader_stats(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    return await run_in_threadpool(trader_dashboard, user['id'])
+@app.post('/api/trader/strategies')
+async def submit_strategy(data: MarketplaceStrategyRequest, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    if user.get('is_admin'):
+        raise HTTPException(400, 'Use a trader account to submit a strategy.')
+    if data.verified_win_rate < 80:
+        raise HTTPException(400, 'A strategy requires at least an 80% verified win rate before review.')
+    strategy_id = await run_in_threadpool(create_marketplace_strategy, user['id'], user['username'], data.model_dump())
+    return {'id': strategy_id, 'status': 'pending', 'message': 'Submitted for administrator approval.'}
+@app.get('/api/admin/strategies')
+async def admin_strategies(user: dict[str, Any] = Depends(admin_user)) -> list[dict[str, Any]]:
+    return await run_in_threadpool(list_marketplace_strategies, True)
+@app.patch('/api/admin/strategies/{strategy_id}/{status}')
+async def review_strategy(strategy_id: int, status: str, user: dict[str, Any] = Depends(admin_user)) -> dict[str, bool]:
+    if status not in {'approved', 'rejected'}: raise HTTPException(400, 'Invalid review status')
+    await run_in_threadpool(set_strategy_status, strategy_id, status, user['id'])
+    return {'ok': True}
 
 if __name__ == "__main__":
     import uvicorn

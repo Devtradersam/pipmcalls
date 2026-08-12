@@ -600,6 +600,59 @@ def init_auth_tables():
         )
     ''')
 
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS marketplace_strategies (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            owner_id INTEGER NOT NULL,
+            owner_name TEXT NOT NULL,
+            name TEXT NOT NULL,
+            rules TEXT NOT NULL,
+            entry_rules TEXT NOT NULL,
+            exit_rules TEXT NOT NULL,
+            risk_rules TEXT NOT NULL,
+            examples TEXT DEFAULT '',
+            price_usd INTEGER NOT NULL,
+            verified_win_rate REAL NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'pending',
+            rating REAL NOT NULL DEFAULT 0,
+            review_count INTEGER NOT NULL DEFAULT 0,
+            subscriber_count INTEGER NOT NULL DEFAULT 0
+        )
+    ''')
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS strategy_subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            strategy_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            started_at TEXT NOT NULL,
+            UNIQUE(strategy_id, user_id)
+        )
+    ''')
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            reference TEXT UNIQUE NOT NULL,
+            user_name TEXT NOT NULL,
+            email_hash TEXT NOT NULL,
+            plan TEXT NOT NULL,
+            amount_usd INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            provider_transaction_id TEXT
+        )
+    ''')
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            actor_id INTEGER,
+            action TEXT NOT NULL,
+            details TEXT DEFAULT ''
+        )
+    ''')
+
     conn.commit()
     conn.close()
 
@@ -805,5 +858,102 @@ def clear_login_attempts():
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute('DELETE FROM login_attempts')
+    conn.commit()
+    conn.close()
+
+
+def audit(actor_id, action, details=""):
+    init_auth_tables()
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute('INSERT INTO audit_logs (created_at, actor_id, action, details) VALUES (?, ?, ?, ?)',
+                 (datetime.now().strftime('%Y-%m-%d %H:%M:%S'), actor_id, action, details))
+    conn.commit()
+    conn.close()
+
+
+def create_marketplace_strategy(owner_id, owner_name, data):
+    init_auth_tables()
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute('''INSERT INTO marketplace_strategies
+        (created_at, owner_id, owner_name, name, rules, entry_rules, exit_rules, risk_rules, examples, price_usd, verified_win_rate)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+        (datetime.now().strftime('%Y-%m-%d %H:%M:%S'), owner_id, owner_name, data['name'], data['rules'],
+         data['entry_rules'], data['exit_rules'], data['risk_rules'], data.get('examples', ''),
+         data['price_usd'], data['verified_win_rate']))
+    strategy_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    audit(owner_id, 'strategy_submitted', str(strategy_id))
+    return strategy_id
+
+
+def list_marketplace_strategies(include_pending=False, owner_id=None):
+    init_auth_tables()
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    query = 'SELECT * FROM marketplace_strategies'
+    values = []
+    filters = []
+    if not include_pending:
+        filters.append("status = 'approved'")
+    if owner_id is not None:
+        filters.append('owner_id = ?')
+        values.append(owner_id)
+    if filters:
+        query += ' WHERE ' + ' AND '.join(filters)
+    query += ' ORDER BY created_at DESC'
+    rows = [dict(row) for row in conn.execute(query, values).fetchall()]
+    conn.close()
+    return rows
+
+
+def set_strategy_status(strategy_id, status, admin_id):
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute('UPDATE marketplace_strategies SET status = ? WHERE id = ?', (status, strategy_id))
+    conn.commit()
+    conn.close()
+    audit(admin_id, f'strategy_{status}', str(strategy_id))
+
+
+def trader_dashboard(owner_id):
+    init_auth_tables()
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute("SELECT COUNT(*) FROM marketplace_strategies WHERE owner_id = ?", (owner_id,))
+    strategy_count = cursor.fetchone()[0]
+    cursor.execute("SELECT COALESCE(SUM(subscriber_count), 0) FROM marketplace_strategies WHERE owner_id = ?", (owner_id,))
+    active_users = cursor.fetchone()[0]
+    cursor.execute("SELECT COALESCE(SUM(price_usd * subscriber_count * .8), 0) FROM marketplace_strategies WHERE owner_id = ?", (owner_id,))
+    earnings = cursor.fetchone()[0]
+    conn.close()
+    return {'my_strategies': strategy_count, 'active_users': active_users, 'monthly_income_usd': earnings,
+            'total_earnings_usd': earnings, 'reviews': 0, 'withdrawable_usd': earnings}
+
+
+def create_payment(reference, user_name, email, plan, amount_usd):
+    init_auth_tables()
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute('''INSERT INTO payments (created_at, reference, user_name, email_hash, plan, amount_usd)
+                    VALUES (?, ?, ?, ?, ?, ?)''',
+                 (datetime.now().strftime('%Y-%m-%d %H:%M:%S'), reference, user_name,
+                  hash_code(email.strip().lower()), plan, amount_usd))
+    conn.commit()
+    conn.close()
+
+
+def get_payment(reference):
+    init_auth_tables()
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    row = conn.execute('SELECT * FROM payments WHERE reference = ?', (reference,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def complete_payment(reference, transaction_id):
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute("UPDATE payments SET status = 'successful', provider_transaction_id = ? WHERE reference = ?",
+                 (str(transaction_id), reference))
     conn.commit()
     conn.close()
